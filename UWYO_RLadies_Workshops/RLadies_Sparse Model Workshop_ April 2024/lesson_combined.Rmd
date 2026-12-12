@@ -1,0 +1,403 @@
+---
+title: "lesson_combined"
+author: "Modelscapes"
+date: "2024-04-01"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+### Introduction to Lasso ###
+
+*Insert text here regarding summary of the purpose of using Lasso, data requirements, and limitations of this approach.*
+
+LASSO, or the Least Absolute Shrinkage and Selection Operator model, is a sparse modeling method that was introduced by Tibshirani (1996). In general, LASSO and other sparse methods are useful when you have many potential predictor variables and only a few are important. These methods also excel in cases where there are a high number of predictors compared to the number of data points. Each sparse method has its own way of selecting key parameters from the 'white noise' of multiple unimportant parameters.
+
+LASSO identifies key parameter values by minimizing the residual sum of squares [RSS = equation] *plus* another shrinkage penalty term, [lambda*|sum of coefficient vector|]. This shrinkage penalty reduces all coefficient estimates towards zero, and some are set to exactly zero. The non-zero coefficients remaining are the selected parameter values.  In this process, lambda is a tuning parameter that controls the strength of the regularization. In other words, the value of lambda determines how many parameters will be set to 0: higher values of lambda result in more shrinkage and more coefficients being set exactly to zero (this is NOT in a 1:1 relationship with the value of lambda). Ideally, select a lambda that will minimize the shrinkage-penalty equation. The glmnet package has a function, 'cv.glmnet()' which we will use to find the best lambda value for our regularization and parameter selection. 
+
+**Data requirements: **
+For LASSO with glmnet, you need:
+X = a matrix of X (predictor) values, where each column represents a particular predictor and each entry in the column is a data point for that predictor. 
+y = a vector of response values
+
+**Limitations: **
+
+[Why the glmnet package?]:
+We are using the LASSO method embedded in the glmnet() package. *[do we want to talk about why we chose this package?]* In the next code chunk, you will load glmnet() along with the other packages used in this script. Once these packages are loaded, you can learn more about ach one using the 'help' function: e.g., type and run help(glmnet) in your console, or search for glmnet in the 'help' tab in RStudio. 
+
+
+### Introduction to SuSiE ###
+
+*Intro*
+
+SuSiE, short for Sum of Single Effects, is a sparse method that arose from the field of genetics, as a tool for genetic fine mapping. Genetic fine mapping is a classic sparse problem- there are a huge number of candidate single nucleotide polymorphisms (SNPs) that could possibly affect some phenotype, and only a few of them are likely to truly have an effect. In addition, many of the SNPs are correlated with each other due to genetic linkage. SuSiE is built to both find the few truly explanatory variables out of many possible explanatory variables (variable selection), and pick out sets of correlated explanatory variables among which at least one has a strong effect (group selection). 
+
+The idea behind SuSiE is to make a Bayesian method similar to traditional forward step-wise selection, a method in which variables are added to a model one-by-one based on which improves the model performance the most (often determined by change in AIC). In fact, the authors named the algorithm used to fit SuSiE the iterative Bayesian step-wise selection (IBSS) algorithm in deference to this similarity. The main difference is that single effect regressions are fit using Bayesian methods, and at each step, there is quantified uncertainty in which variable to add to the model next, essentially resulting in model averaging at each step. In addition, the use of these distributions allows variable selections in previous steps to be evaluated again at each subsequent step.
+
+Some advantages to SuSiE include its ease of use, its fast computational speed, its simple approximation algorithm compared to other exact Bayesian methods, and its ability to deal with correlated variables using group selection. Since SuSiE was created with genetics/genomics in mind, it can hand very large data sets. Some disadvantages are the possibility of the IBSS algorithm to have convergence issues with some data sets, and a lack of flexibility compared with some other Bayesian methods to deal with non-Gaussian data.
+
+
+
+
+```{r packages, message = FALSE}
+
+# Load packages necessary for the following script.
+library(tidyverse)
+library(here)
+library(susieR)
+library(glmnet)
+library(corrplot)
+
+
+```
+
+### Load Data ###
+
+*This next part loads the dragon dataset.*
+
+
+
+In this exercize, we will walk through an example of using the SuSiE modeling technique to figure out what controls dragon populations. 
+
+```{r data}
+# make analysis reproducible by setting a seed- any random number generation will be the same, with the same seed
+set.seed(8712)
+
+# load the data
+data1=readRDS(here("data/dragon.data.RData"))
+names(data1)[1]="X"
+data1$X=as.matrix(data1$X)
+
+
+```
+
+### Understand the data ###
+
+*(Update once the dataset is finalized)*
+Once loaded, take a look at it in the Environment tab and note the structure. It is a *list* of ____ items, all numeric class, each with its own structure. Each 'y' represents a response variable, and there are 550 total. 'X' is a matrix of predictor variables; there are 65 possible predictors for each of the 550 y's. Each 'X' has its own beta value. These data are linear, so their relationship is represented by this equation: 
+
+$$y = X_1*beta_1 + X_2*beta_2 + X_3* beta_3... + X_{65}*beta_{65} $$
+
+Of these 65 potential predictors, only a few are actually important - the rest are 'white noise'. This data structure is what makes a sparse method like LASSO or SuSIE a good choice for parameter selection: sparse methods excel at separating important parameters from the 'white noise'. 
+
+### Visualize data ###
+
+*Insert text here regarding how best to visualize data.*
+
+
+This data set consists of a response variable, the density of dragons, as well as 65 environmental and ecological variables that might be important drivers of the dragon population density. We can visualize the range in population density by plotting a histogram of our response variable as well as looking at how it changes with a few of the environmental variables:
+
+```{r viz data 1}
+
+# Make a histogram of the dragon population density, showing frequency for different ranges of population densities
+hist(data1$y, xlab = 'Dragon Population Density',
+     ylab = 'Number of Observations', main = '')
+
+# Make some exploratory plots showing the relationship between dragon frequency and the various explanatory variables
+par(mfrow = c(1,2))
+plot(data1$X[,5], data1$y, 
+     xlab = colnames(data1$X)[5],
+     ylab = 'Dragon Population Density')
+plot(data1$X[,10], data1$y, 
+     xlab = colnames(data1$X)[10],
+     ylab = 'Dragon Population Density')
+```
+
+
+Only a few of the 65 explanatory variables have meaningful effects. Because these are simulated data, we know the answer before we start and can see this for ourselves:
+
+```{r viz data 2}
+
+# plot the known effect sizes of each explanatory variable on dragon population density
+par(mfrow = c(1,1))
+plot(data1$beta, pch = 19, 
+     xlab = 'Explanatory Variables', 
+     ylab = 'Effect on Dragon Population Density')
+abline(h = 0)
+
+```
+
+The challenge that we face is that many of these variables are correlated with each other, so it can be difficult to select the ones that are the true drivers. 
+
+```{r viz data 3}
+
+# calculate correlation matrix showing correlation between each pair of explanatory variables
+d <- cor(data1$X, use='complete.obs')
+
+# visualize the correlation matrix: 
+# red is negative correlation, blue is positive correlation
+# with paler colors being weaker correlations and darker colors being stronger correlations
+corrplot(d, type = "lower", order = 'original',tl.col = 'black', 
+         tl.srt = 90, tl.cex = 0.7, method = 'color', diag = FALSE)
+
+```
+
+### Linear Regression Model Fit
+```{r linear mod}
+
+# for comparison, try a simple linear regression model
+l_mod <- lm(data1$y ~ data1$X)
+
+# visualize the model coefficients
+plot(l_mod$coefficients, pch = 19, 
+     xlab = 'Explanatory Variables', 
+     ylab = 'Effect on Dragon Population Density')
+abline(h = 0)
+
+# examine the summary for more information about the linear model
+# none of the effects are significant- the linear model at least knows that it gave poor estimates
+summary(l_mod)
+
+```
+
+### Lasso Model Fit ###
+
+*State research question to be addressed by LASSO* - COMPLETE once dataset is finalized
+
+Fitting the data for a LASSO regularization is a straightforward process. There are two steps, each using a function from the 'glmnet' package, and with alpha set to 1 (in glmnet, alpha=1 specifies LASSO regularization). First, use 'cv.glmnet()' to find the lambda_min, i.e. the lambda value that provides the lowest mean cross-validated error for your data. Once you have your lambda_min, call 'glmnet()', specifying that alpha=1 and lambda=lambda_min. In both functions, X is a table of predictor variables, with each column of X being a predictor, and y is a vector of y values. 
+
+
+
+```{r fit}
+# use k-fold cross-validation to find the best value for lambda
+cv.model_lasso <- cv.glmnet(x=data1$X, y=data1$y, alpha=1)
+best_lambda <- cv.model_lasso$lambda.min
+best_lambda  
+
+# Visualize the output lambdas. Note that the x-axis (lambda values) is in log space 
+plot(cv.model_lasso)
+
+# use the selected best_lambda value to run the LASSO regression using glmnet()
+model_lasso <- glmnet(x=data1$X, y=data1$y, alpha=1, lambda=best_lambda)  #match w dataset once finalized
+
+```
+
+*Insert language addressing output object and key components.*
+
+*Insert language regarding key model diagnostics and convergence metrics to be examined.*
+
+Notice that many of the coefficient values do not appear: this is because LASSO shrank them to 0. 
+```{r diag}
+
+summary(model_lasso)
+coef_lasso <- coef(model_lasso)[-1] 
+selected_predictors <- which(coef_lasso != 0)
+
+which(coef_lasso != 0)
+
+```
+
+### Model Results
+
+*Describe how best to visualize model outputs.*
+
+```{r viz fit}
+
+
+
+plot(coef(model_lasso)[-1],pch = 20, main = 'LASSO predictors for dragons!')
+
+plot(data1$beta,coef(model_lasso)[-1])
+abline(a=0,b=1)
+
+```
+
+
+
+*Provide a summary statement of findings using text as it might be presented in a Results section of a manuscript.*
+
+### SuSiE model Fit
+*State research question to be addressed by SuSiE.*
+
+The actual fitting of the data is very simple, just call the SuSiE function. X is a table of predictor variables, with each column of X being a predictor, and y is a vector of y values. The parameter L is the maximum number of non-zero effects that you are allowing in your model- by default, L is set to either 10 or the number of variables in X, whichever is smaller. Of course, choosing your L value is a matter of judgement, but do note that L is the maximum number of non-zero effects, the number of predictor variables selected may be much smaller.
+
+```{r fit}
+# fit the model
+model_susie <- susie(data1$X, data1$y, L = 10)
+
+# plot the true coefficients vs the estimated coefficients given by SuSiE, and compare to a 1-to-1 line
+# if the estimates are accurate, they will lie close to the 1-to-1 line
+plot(data1$beta, coef(model_susie)[-1])
+abline(0,1)
+
+```
+
+*Insert language addressing output object and key components.*
+
+*Insert language regarding key model diagnostics and convergence metrics to be examined.*
+
+The main results from the summary function for SuSiE are a table of variables and a table of "credible sets". Within the variable table, all selected non-zero effects are listed along with the variable's inclusion probability and which credible set the variable belongs to. The credible sets summary includes a list of credible sets, and for each one a logged Bayes factor, an average R^2 value and a minimum R^2 value, as well as a list of which variables are in the credible set. When more than one variable is in a credible set, that means that the SuSiE suggests that these variables are correlated, and cannot determine which one should be included in the model. 
+
+The coefficient function tells us about what the coefficient estimates are for our SuSiE model. Since we are using simulated data, we can compare these to the real beta values. 
+
+```{r diag}
+
+# examine the summary for the susie model
+summary(model_susie)
+
+# numerically compare the coefficients for the susie model with the true coefficients
+coef(model_susie)
+data1$beta
+
+# examine the posterior inclusion probabilities calculated by susie
+model_susie$pip
+
+
+```
+
+### SuSiE Model Results
+
+*Describe how best to visualize model outputs.*
+
+SuSiE has its own plotting method, which shows the posterior inclusion probability of each variable in X. It's also useful to look at a plot of the coefficients themselves.
+
+```{r viz fit}
+
+susie_plot(model_susie, y="PIP")
+
+# remove the first item, as it is the intercept
+# plot the coefficients
+plot(coef(model_susie)[-1],pch = 20,ylim=c(-0.5,0.5))
+# compare to the real coefficients
+points(data1$beta,pch=23,col="blue")
+
+# compare coefficients to real values- line is y=x
+plot(data1$beta,coef(model_susie)[-1])
+abline(a=0,b=1)
+
+
+```
+### Compare models in their predictive ability ###
+```{r prediction}
+
+# split into training and testing- randomly choose 1/4 data to hold out as testing data
+# randomize rows (observations)
+dataSize=length(data1$y)
+randomizer=sample(1:dataSize,size=dataSize,replace=F)
+
+# select 3/4 of data to be included in training data
+trainX=data1$X[randomizer[1:round(.75*dataSize)],]
+trainY=data1$y[randomizer[1:round(.75*dataSize)]]
+
+# remaining 1/4 of data to be included in testing data
+testX=data1$X[-randomizer[1:round(.75*dataSize)],]
+testY=data1$y[-randomizer[1:round(.75*dataSize)]]
+
+# make the linear using the training data
+pred_model_lin=lm(trainY~trainX)
+
+# test the linear model using the testing data
+pred_test_lin=predict(pred_model_lin, newx=testX)
+rmse_test_lin=sqrt(mean((pred_test_lin-testY)^2))
+
+# make the lasso using the training data
+pred_model_lasso=glmnet(x=trainX, y=trainY, alpha=1, lambda=best_lambda)
+
+# test the lasso model using the testing data
+pred_test_lasso=predict(pred_model_lasso, newx=testX)
+rmse_test_lasso=sqrt(mean((pred_test_lasso-testY)^2))
+
+# make the susie using the training data
+pred_model_susie=susie(trainX, trainY, L=10)
+
+# test the susie model using the testing data
+pred_test_susie=predict(pred_model_susie, newx=testX)
+rmse_test_susie=sqrt(mean((pred_test_susie-testY)^2))
+
+
+
+# raw RMSE values don't tell us a ton unless they are compared between methods
+# remember higher values mean a worse performance. Which method performs the best?
+rmse_test_lin
+rmse_test_lasso
+rmse_test_susie
+
+
+
+```
+
+### Compare models in their predictive ability and coefficient recovery ###
+
+*Add additional language regarding best practices re: cross-validation, etc.*
+
+Cross validation is a tool that allows us to see how well a model is doing by splitting a data set into “training” and “testing” data sets. The training data set is used to fit the model, and then the testing data set is used to evaluate the performance of the model. We then switch it around so that different data are in the testing data set, so we are testing our model several times, and then we can see how our model is performing! Using k-folds cross validation, we split the data into k subsets, and then we use 1/k of the data for testing, and (k-1)/k for training, resulting in k tests of our data. While this technique is useful for sparse modeling approaches, it is also useful for any model fitting approach. In our k-folds cross validation, we evaluate our model using both prediction RMSE and by comparing the model's fitted effect sizes with the true effect sizes.
+
+```{r valid}
+
+dataSize=length(data1$y)
+k=10
+
+# randomize data before subsetting
+randomizer=sample(1:dataSize,size=dataSize,replace=F)
+
+# place to save RMSE and parameter estimates across runs
+rmse_vector_linear=numeric(k)
+rmse_vector_lasso=numeric(k)
+rmse_vector_susie=numeric(k)
+coef_table_linear=numeric(ncol(data1$X)+1)
+coef_table_lasso=numeric(ncol(data1$X)+1)
+coef_table_susie=numeric(ncol(data1$X)+1)
+real_table=data1$beta
+
+# define the subsets
+for(i in 1:k){
+  # get i'th subset and make it the testing data
+  testy=data1$y[randomizer[round(1+(dataSize/k*(i-1))):round(dataSize/k*(i))]]
+  testX=data1$X[randomizer[round(1+(dataSize/k*(i-1))):round(dataSize/k*(i))],]
+  # set other subsets (rest of the data) to training data
+  trainy=data1$y[-randomizer[round(1+(dataSize/k*(i-1))):round(dataSize/k*(i))]]
+  trainX=data1$X[-randomizer[round(1+(dataSize/k*(i-1))):round(dataSize/k*(i))],]
+  # run the model fits with the training data
+  model_train_linear <- lm(trainy~trainX)
+  model_train_lasso <- glmnet(x=trainX, y=trainy, alpha=1, lambda=best_lambda)
+  model_train_susie <- susie(trainX, trainy, L = 10)
+  # test using the testing data- use the model to predict, then calculate RMSE, and pull the parameter estimates
+  # save result and proceed
+  pred_test_linear=predict(model_train_linear, newx=testX)
+  pred_test_lasso=predict(model_train_lasso, newx=testX)
+  pred_test_susie=predict(model_train_susie, newx=testX)
+  
+  rmse_vector_linear[i]=sqrt(mean((pred_test_linear-testy)^2))
+  rmse_vector_lasso[i]=sqrt(mean((pred_test_lasso-testy)^2))
+  rmse_vector_susie[i]=sqrt(mean((pred_test_susie-testy)^2))
+  
+  coef_table_linear=rbind(coef_table_linear,coef(model_train_linear))
+  coef_table_lasso=rbind(coef_table_lasso,coef(model_train_lasso)[,1])
+  coef_table_susie=rbind(coef_table_susie,coef(model_train_susie))
+  # update table of real coefficients in the same format as the table of estimated coefficients
+  real_table=rbind(real_table,data1$beta)
+}
+
+# remove row of zeros
+coef_table_linear=coef_table_linear[-1,]
+coef_table_lasso=coef_table_lasso[-1,]
+coef_table_susie=coef_table_susie[-1,]
+
+# visualize results of cross-validation- Evaluate predictive ability
+hist(rmse_vector_linear,main="Linear Prediction RMSE from k-folds cross validation")
+hist(rmse_vector_lasso,main="Lasso Prediction RMSE from k-folds cross validation")
+hist(rmse_vector_susie,main="SuSiE Prediction RMSE from k-folds cross validation")
+
+
+# visualize results of cross-validation- Evaluate variable selection ability (inference)
+
+boxplot(coef_table_linear[,-1],main="Linear model inference") # omit the 1st column (intercept estimate)
+points(data1$beta,pch=23,col="blue")
+boxplot(coef_table_lasso[,-1],main="Lasso model inference") # omit the 1st column (intercept estimate)
+points(data1$beta,pch=23,col="blue")
+boxplot(coef_table_susie[,-1],main="SuSiE model inference") # omit the 1st column (intercept estimate)
+points(data1$beta,pch=23,col="blue")
+
+# Though the sparse methods perform inference better than the linear model, the sparse methods are not perfect
+
+
+
+```
+
+*Provide a summary statement of findings using text as it might be presented in a Results section of a manuscript.*
+
+For additional information about the `glmnet` package and further example vignettes, please visit <https://glmnet.stanford.edu/index.html>.
+
+For additional information about the `susieR` package and further example vignettes, please visit <https://stephenslab.github.io/susieR/>.

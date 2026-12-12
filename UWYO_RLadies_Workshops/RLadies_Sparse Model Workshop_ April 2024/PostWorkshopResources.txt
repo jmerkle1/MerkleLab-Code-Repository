@@ -1,0 +1,19 @@
+More about SuSiE:
+CRAN page: https://cran.r-project.org/web/packages/susieR/index.html
+Paper introducing the method: 
+Gao Wang, Abhishek Sarkar, Peter Carbonetto, Matthew Stephens, A Simple New Approach to Variable Selection in Regression, with Application to Genetic Fine Mapping, Journal of the Royal Statistical Society Series B: Statistical Methodology, Volume 82, Issue 5, December 2020, Pages 1273–1300, https://doi.org/10.1111/rssb.12388
+https://academic.oup.com/jrsssb/article/82/5/1273/7056114
+
+More about lasso:
+CRAN page: https://cran.r-project.org/web/packages/glmnet/index.html
+Paper introducing the method: 
+Robert Tibshirani, Regression Shrinkage and Selection Via the Lasso, Journal of the Royal Statistical Society: Series B (Methodological), Volume 58, Issue 1, January 1996, Pages 267–288, https://doi.org/10.1111/j.2517-6161.1996.tb02080.x
+https://academic.oup.com/jrsssb/article/58/1/267/7027929
+
+
+Fixed vs Random Effects:
+https://dynamicecology.wordpress.com/2015/11/04/is-it-a-fixed-or-random-effect/
+
+
+Recommended reading on exploration, inference, and prediction:
+Tredennick, Andrew T., et al. "A practical guide to selecting models for exploration, inference, and prediction in ecology." Ecology 102.6 (2021): e03336.

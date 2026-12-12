@@ -1,0 +1,139 @@
+---
+title: "R Ladies parallel processing workshop: future & furrr"
+author: "Molly Caldwell"
+date: "2025-03-27"
+output: html_document
+---
+
+Future is an R package for parallel processing that works together with furrr, an R package for iterative functions.
+
+# Load in packages and data
+
+```{r}
+library(tidyverse)
+library(furrr)
+library(future)
+library(progressr) # progress bar add-on for furrr
+library(datasets) # for iris data
+```
+
+```{r}
+# load in iris dataset 
+data(iris)
+
+# look at data structure
+str(iris) # this data contains measurements of plant samples for 3 species
+```
+
+# Basic example with furrr
+
+```{r}
+# first, set the number of cores to work over based on the number of cores your computer has
+# subtract one from the total, because you don't want to cause issues with your computer by using all cores!
+no_cores <- availableCores() - 1
+```
+
+```{r}
+# let's take bootstrap (i.e., resample without replacement) of the petal length data
+n_bootstrap <- 1000 # set number of bootstraps
+
+# set the parallel plan- this sets up R so that the sequential code is run in parallel
+plan(multisession, workers = no_cores) # this uses the future package
+
+# outputs a list of vectors, each with the resampled petal.length
+bootsamp <- future_map(1:n_bootstrap, # the first argument is what you want to iterate over
+                        ~ sample(iris$Petal.Length, replace = TRUE)) # this second argument is the function you want to iterate. I use the ~ to allow for inputting specific arguments within the function too.
+
+# outputs a row-binded dataframe with the sample number
+bootsamp <- future_map_dfr(1:n_bootstrap, 
+                             ~ data.frame(sample_number = .x,  
+                             boot_values = sample(iris$Petal.Length, 
+                                                     replace = TRUE)))
+
+
+# you can also run future_map with custom functions
+## here we create a custom function that creates the same dataframes with bootstrapped data as above
+create_boot_data <- function(sample_number, sample_data){
+  out <- data.frame(sample_number = sample_number,
+                    boot_values = sample(sample_data, replace = TRUE))
+  return(out)
+}
+
+## then we can use this function directly in future map
+bootsamp <- future_map_dfr(1:n_bootstrap, 
+                           ~ create_boot_data(sample_number = .x, 
+                                              sample_data = iris$Petal.Length))
+
+# note that for things that are fast anyways (or require a lot of memory), it takes R longer to load things into the cores memory than just running it without parallelization (but once it's in the cores memory, it gets faster!)
+# and with code that does take a long time, it keeps getting faster while running in parallel
+```
+
+## Furrr options
+
+```{r}
+# what were the warnings associated with future_map?
+warnings()
+
+# it's good to set a seed for parallel processes using random generation (such as sample)
+# this ensures the results are reproducible across cores & that the parallelization is not influencing the randomization
+bootsamp <- future_map_dfr(1:n_bootstrap, 
+                           ~ create_boot_data(sample_number = .x, 
+                                              sample_data = iris$Petal.Length),
+                           .options = furrr_options(seed = TRUE))
+
+bootsamp <- future_map_dfr(1:n_bootstrap, 
+                           ~ create_boot_data(sample_number = .x, 
+                                              sample_data = iris$Petal.Length),
+                           .options = furrr_options(seed = TRUE,
+                              globals = c("iris", "n_bootstrap", "create_boot_data"))) # allows you to only export certain objects in the environment to the cores (rather than everything in the environment)
+```
+
+```{r}
+# adding a progress bar with progressr
+# set n_bootstrap to a bigger number that will take longer
+n_bootstrap <- 10000
+
+with_progress({ # this let's R know that we want to report the progress of whateveris inside this expression
+  p <- progressor(steps = length(1:n_bootstrap)) # set the length of the progress to the length of whatever you are iterating over
+  
+  bootsamp <- future_map_dfr(1:n_bootstrap, ~{ # use the brackets to allow for multiple functions
+    p() # first function is to report the current progress
+    
+    # then, we can input the function we want to iterate over
+    create_boot_data(sample_number = .x, 
+                     sample_data = iris$Petal.Length)
+  }, .options = furrr_options(seed = TRUE))
+})
+```
+
+
+## Stopping parallel processing
+
+```{r}
+plan(sequential) # you can call this at any point in your code when you want parallel processing to stop
+# if you want to start parallel processing again, you would call plan(multisession, workers = no_cores) again
+```
+
+
+## Exercise
+
+The International Botany Club has asked you to report on the bootstrapped standard error of the mean petal length for EACH species in the iris dataset. 
+
+Step 1: Use 1000 bootstrap samples and the custom function below within a future map function to generate the bootstrapped means of the petal length per species. (Hint: you'll likely want to split the iris dataset into a list, with each list object being the petal length data of 1 species.)
+
+Step 2: Take the standard deviation of the bootstrapped means per species- this is the bootstrapped standard error.
+
+```{r}
+calc_boot_mean <- function(no_bootstraps, sample_data){
+   # this generates the bootstrapped means
+  boot_means <- map_dbl(1:no_bootstraps, 
+                        ~ mean(sample(sample_data, replace = TRUE))) 
+  
+  return(boot_means)
+}
+
+# don't forget to setup your parallel multisession again with plan()
+
+```
+
+

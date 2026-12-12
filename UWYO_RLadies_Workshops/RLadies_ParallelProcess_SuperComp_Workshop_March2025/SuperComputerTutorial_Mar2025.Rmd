@@ -1,0 +1,243 @@
+---
+title: "Beartooth Tutorial"
+author: "Jordan Von Eggers"
+date: "2025-03-28"
+output: html_document
+---
+
+
+A few notes: 
+Mac users can get to the Terminal in their applciations, or use the Terminal through RStudio.
+
+For Windows users, try to see if you can get to Terminal in RStudio, but if not, you can download the program MobaXterm to get to the command line: https://mobaxterm.mobatek.net/
+
+ARCC is the Advanced Research Computing Center here at UW who host the super computers. Here are two useful links on their very awesome Wiki:
+
+1) Overview documentation on office hours, how to have your PI sign up for a project and add you, and other links: 
+https://arccwiki.atlassian.net/wiki/spaces/DOCUMENTAT/pages/1550549062/Documentation+Help+and+Policies
+
+2) Getting start with high performance computing (HPC):
+https://arccwiki.atlassian.net/wiki/spaces/DOCUMENTAT/pages/1591705653/Getting+Started+with+ARCC
+
+
+
+
+
+Few more things:
+1) Markdown files
+2) Creating bash vs R chunks
+3) Opening terminal in RStudio
+4) Opening multiple terminals in RStudio and switching between the two (arrows and the drop down)
+5) Sending to command line (for Mac - Option + Command + Return)
+6) If you are writing directly in the terminal command line, use enter to send commands through
+
+
+# 1. Logging into Medicine Bow
+```{bash}
+ssh jvonegge@medicinebow.arcc.uwyo.edu
+# Password and Duo Push
+# say 'Y' to fingerprint
+# when you put your password in it looks like you are not typing but you are
+# make sure you have your phone for Duo Authenication
+```
+- Here we see the Medicine Bow home screen that lets you know what projects you are signed up for. 
+- Your gscratch has 5TB!!! If your data is huge, this is a great place to work on stuff and then move finalized files into a project folder.  Gscratches can be deleted by the supercomputer, but they let you know when they will do this.
+- Check out the office hours listed here! ARCC are super friendly and helpful and you can drop into their office hours if you are having problems - I have met with them many times.
+- the stop sign on the top right doesn't mean something is running, it just means your connected to the super computer.
+- drop downs on the Terminal tab will say (busy) if you are connected to the super computer. 
+
+# 2. Navigating your directories and file manipulation
+```{bash}
+cd /YOUR/FILE/PATH # change directory
+cd/project/lakecolor/ # will not work because you need space
+cd /project/lakecolor/ # this works!
+cd .. # go backwards
+cd ../.. #go back two folders
+#unlike R, spaces mean something in Linux!
+
+# let's go to our project directory
+cd /gscratch/jvonegge
+# start with the backslash when you are moving projects or into your gscratch
+# here we have our folder with all the users with their own folders, a "data" folder, and a "users" folder.
+# let's check out our data folder!
+cd data
+# if you are going into a child folder you don't need to use the backslash
+
+# figure out where you are
+pwd 
+# you can also see the folder you are in next to your user name and what cluster you are on [jvonegge@blog2 data]$ 
+# in Rstudio, you will also see the file path at the top of the terminal window
+# 
+
+# using TAB to autofill
+# start typing a command (like cd) and hit tab to autofill or tab twice to show you all the options
+
+# like R, up arrows give you previous commands
+# type here in your R markdown because you are free to edit, and then send to command line
+
+# list files
+ls # list files
+ls -lh #lists files with more information (I think "human readable")
+
+# options for moving folders or files
+mv MYFOLDER DESTINATIONFOLDER # move folders
+mv MYFILE DESTINATIONFOLDER
+mv MYFILE PARENTFOLDER/CHILDFOLDER # go into two folders
+mv MYFILE ..
+mv MYFILE FULL/PATH/TO/NEW/DIRECTORY
+
+# change names of files
+mv OLDFILENAME NEWFILENAME
+
+# copy files
+cp FILE DESTINATION/FOLDER
+cp FULL/PATH/AND/FILE DESTINATION/FOLDER
+
+# make new folders - make sure you are in the folder you want to make the new folder in
+mkdir NEWFOLDERNAME
+
+# remove files and folders (USE CAUTION!!!)
+rm FILENAME #remove an individual file
+rm -r FOLDERNAME # removes ALL files in the folder and the folder itself
+rmdir FOLDERNAME #removes a folder if its empty
+rm * #the * here represents a wildcard and will delete everything. So only use if you are SURE you want to delete everything in that folder (YOU CANNOT UNDO THESE DELETES!)
+rm *.csv #this would delete ANY file that ends in csv in the folder you are currently in
+```
+
+
+# 3. Using resources
+
+Whenever you want to do something in the supercomputer that takes computing effort, you will request resources in one of two ways: 
+a) running an interactive session and 
+2) submitting a "bash" job. 
+
+Everything we have done so far doesn't require much computing, so we can stay on the log in node.
+You can see this next to your user name [jvonegge@blog2 data]$ and the blog means you are on the log in node. 
+
+
+## a) Running an interactive session in R
+Different computing offerings in terms of memory:
+https://arccwiki.atlassian.net/wiki/spaces/DOCUMENTAT/pages/377323550/Introduction+to+Job+Submission+01+Nodes+Tasks+and+Processors
+```{bash}
+salloc --mem=50GB --nodes=1 --cpus-per-task=1 --account=seddna --time=1:00:00
+```
+
+
+### i. Look at the modules you can load in linux/supercomputer
+```{bash}
+module spider
+module spider r
+```
+
+
+### ii. Start interactive R session
+```{bash}
+cd /gscratch/jvonegge/RLadiesWorkshop
+module load arcc/1.0  gcc/14.2.0 
+module load r/4.4.0
+R
+```
+
+Note: now in R Markdown, we are switching to the {r} since we are writing in R code
+
+Just like in your computer, you can install packages and it will save them to your home folders on the super computer. 
+```{r} 
+getwd() # tells you what directory you are in
+list.files() # show files in the Linux directory
+test_data<-read.csv("Data.csv", header=T,row.names=1)
+objects() # show objects in your R environment
+
+pdf(paste0(Sys.Date(),"_counts_over_time.pdf"), height=5, width=7)
+plot(test_data$time_step, test_data$count, xlab="Time step", ylab="Count", main="Count over time")
+model <- lm(count ~ time_step, data = test_data)
+abline(model, lwd = 2)
+dev.off()
+
+objects()
+
+save.image(paste0(Sys.Date(), "_count_data.RData"))
+```
+
+to exit R
+```{r}
+quit()
+n # don't save the workspace unless you want to return to it
+```
+
+
+## b) Copy files back to your computer
+
+Access, upload, and download files through https://medicinebow.arcc.uwyo.edu/
+
+
+## c) Submitting a bash job
+When submitting a bash job that runs an R script you will need two files: 
+1. an R script (preferably copied over from your computer)
+2. a 'bash' file that runs your R script
+
+In RStudio, click File -> New File -> R Script
+
+
+test_script_make_plot.R
+```{r}
+test_data<-read.csv("Data.csv", header=T,row.names=1)
+
+pdf(paste0(Sys.Date(),"_counts_over_time.pdf"), height=5, width=7)
+plot(test_data$time_step, test_data$count, xlab="Time step", ylab="Count", main="Count over time")
+model <- lm(count ~ time_step, data = test_data)
+abline(model, lwd = 2)
+dev.off()
+
+save.image(paste0(Sys.Date(), "_count_data.RData"))
+```
+
+
+In RStudio, click File -> New File -> Shell Script
+
+run_test_script_make_plot.sh
+```{bash}
+#!/bin/bash
+#SBATCH --job-name=test_plot
+#SBATCH --mem=20GB
+#SBATCH --time=20:00
+#SBATCH --cpus-per-task=1
+#SBATCH --account=seddna
+#SBATCH --output=test_plot_%A.out
+#SBATCH --mail-type=ALL
+#SBATCH --mail-user=jvonegge@uwyo.edu
+
+cd /gscratch/jvonegge/RLadiesWorkshop
+date 
+
+module load arcc/1.0  gcc/14.2.0 
+module load r/4.4.0
+
+srun Rscript test_script_make_plot.R  
+
+date
+```
+If you don't want to get emails, just remove the last two #SBATCH lines
+
+make your files executable (meaning you can run job)
+```{bash}
+chmod +x run_test_script_make_plot.sh
+chmod +x test_script_make_plot.R
+```
+
+
+run your job and look at your out file
+```{bash}
+sbatch run_test_script_make_plot.sh
+more INSERTJOB.out
+```
+
+
+
+## d) Check status of your jobs
+```{bash}
+squeue -u jvonegge # see what resources you are using
+scancel JOBID # cancel a specific job by using its number
+scancel -u jvonegge # cancel all jobs
+seff JOBID # check out how much memory and time you used to adjust future jobs or see if you reached maximum memory.
+```
+
