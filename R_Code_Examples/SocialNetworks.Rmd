@@ -1,0 +1,275 @@
+---
+title: "Social network generation and summary"
+output: html_document
+author: "Molly Caldwell"
+date: "2026-10-13"
+---
+
+This code takes GPS location data across animals of different age classes and generates social groups & summarizes & plots their social group metrics.
+
+```{r}
+library(tidyverse)
+library(sf)
+library(spatsoc)
+library(data.table)
+library(asnipe)
+library(igraph)
+```
+
+```{r}
+# set working directory to project folder
+setwd("~/OneDrive - University of Wyoming/Documents/WDGF/MuleDeer_Juvenile_2026/")
+```
+
+```{r}
+# load in GPS data
+gps_data <- readRDS("./Data/gps_adult_juv.rds")
+```
+
+# Generate social group data
+
+```{r}
+# prep data
+crs <- st_crs(gps_data)
+
+#create xy columns
+data <- gps_data %>% 
+  mutate(longitude = st_coordinates(geometry)[,1],
+         latitude = st_coordinates(geometry)[,2]) %>% 
+  st_drop_geometry()
+
+# rename id, date
+data <- data %>% 
+  rename(animal_id = id, datetime = DateTime)
+```
+
+```{r}
+# generate groups of any individuals within 150m within 10 minutes
+#set data as a data table
+dt <- as.data.table(data)
+
+#set date format
+dt[, date := as.POSIXct(datetime)]
+
+#temporal group with threshold of 10 minutes
+dt <- group_times(DT = dt, datetime = 'datetime', threshold = "10 minutes")
+
+#spatial group with threshold of 150 meters
+dt <- group_pts(DT = dt, threshold = 150, id = 'animal_id', 
+                        coords = c('latitude', 'longitude'), timegroup = 'timegroup')
+```
+
+# Summary of social groups
+
+```{r}
+# generate group size and species per group
+group_summ <- dt %>% 
+  group_by(group, herd) %>% 
+  reframe(group_size = n(), age_class = unique(age_class)) %>% 
+  filter(group_size > 1) 
+
+# collapse data to summarize each group's composition
+group_collapsed <- group_summ %>%
+  group_by(group, group_size, herd) %>%
+  summarise(age_class = list(age_class), .groups = "drop") %>% 
+  ungroup()
+
+# create unique age class identification
+for(i in 1:nrow(group_collapsed)){
+  print(i)
+  if(length(group_collapsed$age_class[[i]]) > 1){
+    group_collapsed$age_class[[i]] = paste(sort(group_collapsed$age_class[[i]]), 
+                                         collapse = "_")
+  }
+}
+
+group_collapsed$age_class <- unlist(group_collapsed$age_class)
+  
+# summarize number of groups per age class group and average & sd of group size
+group_spp <- group_collapsed %>% 
+  group_by(age_class, herd) %>% 
+  summarize(no_groups = n(), 
+            avg_group_size = mean(group_size),
+            sd_group_size = sd(group_size)) %>% 
+  ungroup() %>% 
+  mutate(no_age_class = case_when(
+    str_count(age_class, fixed("_")) == 0 ~ 1,
+    str_count(age_class, fixed("_")) == 1 ~ 2,
+    str_count(age_class, fixed("_")) == 2 ~ 3)) %>% 
+  arrange(no_age_class)
+
+group_spp
+
+```
+
+# Focal individual groups
+
+```{r}
+dt <- dt %>% filter(season %in% c("Spring", "Winter") & year %in% 2024:2025)
+
+# join social data with itself to pair individuals in same group
+soc_join <- left_join(dt, dt, by = "group")
+  
+# remove same individual pairs
+soc_join <- soc_join %>% 
+    filter(animal_id.x != animal_id.y)
+
+
+# round date to nearest hour
+soc_join <- soc_join %>% 
+    mutate(datetime.x = round_date(datetime.x, unit = "hour"))
+  
+# remove any duplicate interactions
+soc_join <- soc_join %>% 
+    mutate(id_pair = paste(animal_id.x, animal_id.y, sep = "_")) %>% 
+    arrange(id_pair, datetime.x) %>% 
+    distinct(id_pair, datetime.x, .keep_all = T)
+```
+
+## Calculate summary metrics for each focal individual group
+Including time together, time of day interaction occurs, and interacting species.
+
+```{r}
+# time together metrics
+# calculate time between interactions of same individuals
+# add a unique group id for each interaction that occurs within 36 hours
+int_data <- soc_join %>%
+  arrange(id_pair, datetime.x) %>%  # Ensure data is sorted by id_pair and date
+  group_by(id_pair) %>%
+  mutate(
+    # Calculate the time difference from the previous row within each id_pair group
+    time_diff = as.numeric(difftime(datetime.x, lag(datetime.x, default = first(datetime.x)), units = "hours")),
+    # Start a new group if the time difference is greater than 36 hours
+    group_id = cumsum(if_else(is.na(time_diff) | time_diff > 36, 1, 0))
+  ) %>%
+  ungroup() 
+
+# calculate the number of points individuals interact together within 36 hours
+int_data <- int_data %>% 
+  group_by(id_pair, group_id) %>% 
+  mutate(steps_tog = n()) %>% 
+  ungroup()
+
+# calculate amount of time individuals interact together per group
+int_data <- int_data %>% 
+ mutate(group_id = paste(id_pair, group_id, sep = "_")) %>% 
+  group_by(group_id) %>% 
+  mutate(time_tog_hr = as.numeric(difftime(max(datetime.x), min(datetime.x), units = "hours"))) %>% 
+  ungroup()
+
+# add variable for if individuals stay together after 1st interaction
+int_data <- int_data %>% 
+  mutate(stay_tog = if_else(steps_tog > 1, 1, 0))
+```
+
+```{r}
+int_data <- int_data %>% 
+  select(animal_id.x, animal_id.y, datetime.x, age_class.x, age_class.y, season.x,
+         year.x, herd.x, id_pair, group_id, time_tog_hr, stay_tog)
+
+juv_int <- int_data %>% 
+  filter(age_class.x == "Juvenile" & age_class.y == "Adult")
+
+juv_int <- juv_int %>% 
+  rename(animal_id = animal_id.x, datetime = datetime.x, age_class = age_class.x,
+         year = year.x, herd = herd.x)
+
+
+juv <- dt %>% filter(age_class == "Juvenile") %>% 
+  mutate(datetime = round_date(datetime, unit = "hour"))
+
+juv <- left_join(juv, juv_int)
+
+```
+
+```{r}
+# proportion of locations with adults per juvenile
+juv_grp_pts <- juv %>% 
+  group_by(animal_id, herd) %>% 
+  summarize(total_pts = n(),
+            grp_pts = sum(!is.na(animal_id.y.y)))
+
+juv_grp_pts <- juv_grp_pts %>% 
+  mutate(prop_pts_grp = grp_pts / total_pts)
+
+ggplot(juv_grp_pts) +
+  geom_histogram(aes(x = prop_pts_grp, fill = herd)) +
+  facet_wrap(~herd, scales = "free_y") +
+  labs(x = "Proportion locations in a group with adult",
+       y = "Number of juveniles") +
+  scale_x_continuous(breaks = c(0, 0.5, 1)) +
+  theme_bw() +
+  theme(legend.position = "none") 
+
+# time together
+ggplot(juv_int) +
+  geom_histogram(aes(x = time_tog_hr, fill = herd)) +
+  facet_wrap(~herd, scales = "free") +
+  labs(x = "Time in group with adult (hours)",
+       y = "Group counts") +
+  theme_bw() +
+  theme(legend.position = "none") 
+  
+```
+
+# network plots
+
+```{r}
+#Generate group by individual matrix
+gbiMtrx_pts <- get_gbi(DT = dt, group = 'group', id = 'animal_id')
+
+#build observed social network form spatial grouping by points
+net_pts <- get_network(gbiMtrx_pts, data_format = "GBI",
+                       association_index = "SRI")
+
+#generate graph
+g_net_pts <- graph.adjacency(net_pts, "undirected", diag = FALSE,
+                             weighted = TRUE)
+
+id_dt <- data.frame(animal_id = unique(dt$animal_id))
+id_dt <- left_join(id_dt, dt[,c("animal_id", "herd", "age_class")])
+id_dt <- distinct(id_dt)
+
+
+g_net_pts <- g_net_pts %>%
+  set_vertex_attr("age_class", value = id_dt$age_class) %>%
+  set_vertex_attr("herd", value = id_dt$herd) 
+
+summary(g_net_pts)
+
+hg <- induced_subgraph(g_net_pts, vids = V(g_net_pts)[herd == "NorthBighorn"])
+
+#plot graph
+
+layout <- layout_with_graphopt(hg)
+
+age <- as.factor(V(hg)$age_class)
+cols <- rainbow(nlevels(age))
+
+plot(
+  hg,
+  layout = layout,
+  vertex.label = NA,
+  vertex.color = cols[as.numeric(age)],
+  vertex.size = 4,
+  main = "North Bighorn",
+  edge.width = 2,
+  edge.color = "black"
+)
+
+legend(
+  "topleft",
+  legend = levels(age),
+  col = cols,
+  pch = 19,
+  title = "Age class",
+  bty = "n"
+)
+```
+
+
+
+
+
+
+

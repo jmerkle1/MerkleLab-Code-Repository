@@ -1,0 +1,252 @@
+---
+title: "MoveVis Example"
+author: "Molly Caldwell"
+date: "1/27/2023"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+This code generates moving visualizations of GPS-collar movements for different animals.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, error = FALSE)
+knitr::opts_knit$set(root.dir = "~/UWyo/PhD project/YNP-ungulate-niche-proj/") #set root dir
+```
+
+```{r}
+#load packages
+library(tidyverse)
+library(raster)
+library(sf)
+library(mapview)
+library(moveVis)
+library(lubridate)
+
+#set wd
+setwd("~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/YNP-ungulate-niche-proj/")
+```
+
+
+```{r}
+#load all gps data
+data <- readRDS("./Data/GPS data/Cleaned/allspp_cleanedGPSdata_seasonal_3.2022.rds")
+```
+
+#Bison movevis example
+1 bison
+
+```{r}
+#filter data to bison of interest
+be <- data %>% 
+  filter(id_yr_seas %in% c("BI122_2018_winter"))
+
+
+#filter data to dates of interest
+be <- be %>% 
+  filter(date < as.POSIXct("2018-04-16 23:00:00", format = "%Y-%m-%d %H:%M:%S") &
+           date >= as.POSIXct("2018-04-08 23:00:00", format = "%Y-%m-%d %H:%M:%S"))
+
+#project data
+be <- st_transform(be, crs = CRS("+proj=longlat +ellps=WGS84"))
+
+#create bounding box around data (set your x and y min/max to where you'd like your map to be)
+#this step is not necessary, it is more to create a nicer layout for the map
+bbox <- st_bbox(c(xmin = -110.77, xmax = -110.34, ymax = 45.08, ymin = 44.89), crs = CRS("+proj=longlat +ellps=WGS84"))
+
+bbox <- extent(bbox)
+
+#separate geometry to x y columns
+be <- be %>% 
+   mutate(x = unlist(purrr::map(be$geometry,1)),
+           y = unlist(purrr::map(be$geometry,2)))
+
+be$geometry <- NULL
+
+#order by id and timestamp
+be <- be %>% 
+  group_by(id_yr_seas) %>% 
+  arrange(date, .by_group = T) %>% 
+  dplyr::select(c("id_yr_seas", "x", "y", "date")) %>% 
+  ungroup()
+
+#rename id
+be <- be %>% 
+   mutate(id_yr_seas = case_when(
+     id_yr_seas == "BI122_2018_winter" ~ "Bison.122"))
+
+#transform data to move class object
+be_m <- df2move(be, proj = CRS("+proj=longlat +ellps=WGS84"), x = "x", y = "y",
+                   time = "date", track_id = "id_yr_seas")
+
+
+#align data to a uniform time scale
+u_be <- align_move(be_m, res = 0.5, unit = "hours")
+
+# create spatial frames with a OpenStreetMap topographic map
+frames <- frames_spatial(u_be, path_colours = c("goldenrod1"), 
+                         path_alpha = 0.7, path_legend_title = "",
+                         map_service = "mapbox", map_type = "satellite",
+                         map_token = #enter map token here, see function details,
+                         tail_colour = c("grey"), tail_size = 0.8,
+                         trace_show = T, trace_colour = c("grey"),
+                         equidistant = F, ext = bbox) %>% 
+  add_labels(x = "Longitude", y = "Latitude") %>% 
+  add_northarrow() %>% 
+  add_scalebar() %>% 
+  add_timestamps(type = "label") %>% 
+  add_progress() 
+
+
+frames[[5]] # preview one of the frames, e.g. the 100th frame
+
+#export gif as file
+animate_frames(frames, out_file = "~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/PhD_Chapter_1/Figures/bison_1_movevis.gif", overwrite = T)
+```
+
+2 bison moving and interacting
+
+```{r}
+#filter data to bison interest
+be <- data %>% 
+  filter(id_yr_seas %in% c("BI122_2018_winter", "BI372_2018_winter"))
+
+
+#filter data to dates of interaction
+be <- be %>% 
+  filter(date < as.POSIXct("2018-04-16 23:00:00", format = "%Y-%m-%d %H:%M:%S") &
+           date >= as.POSIXct("2018-04-08 23:00:00", format = "%Y-%m-%d %H:%M:%S"))
+
+#project data
+be <- st_transform(be, crs = CRS("+proj=longlat +ellps=WGS84"))
+
+#create bounding box around data (extend by 500 m)
+bbox <- st_bbox(c(xmin = -110.77, xmax = -110.34, ymax = 45.08, ymin = 44.89), crs = CRS("+proj=longlat +ellps=WGS84"))
+
+bbox <- extent(bbox)
+
+#separate geometry to x y columns
+be <- be %>% 
+   mutate(x = unlist(purrr::map(be$geometry,1)),
+           y = unlist(purrr::map(be$geometry,2)))
+
+be$geometry <- NULL
+
+#order by id and timestamp
+be <- be %>% 
+  group_by(id_yr_seas) %>% 
+  arrange(date, .by_group = T) %>% 
+  dplyr::select(c("id_yr_seas", "x", "y", "date")) %>% 
+  ungroup()
+
+#rename ids
+be <- be %>% 
+   mutate(id_yr_seas = case_when(
+     id_yr_seas == "BI122_2018_winter" ~ "Bison.122", 
+     id_yr_seas == "BI372_2018_winter" ~ "Bison.372"
+   ))
+
+#transform data to move class object
+be_m <- df2move(be, proj = CRS("+proj=longlat +ellps=WGS84"), x = "x", y = "y",
+                   time = "date", track_id = "id_yr_seas")
+
+
+
+#align data to a uniform time scale
+u_be <- align_move(be_m, res = 0.5, unit = "hours")
+
+# create spatial frames with a OpenStreetMap watercolour map
+frames <- frames_spatial(u_be, path_colours = c("goldenrod1", "#EC7600"), path_alpha = 0.7, path_legend_title = "",
+                         map_service = "mapbox", map_type = "satellite",
+                         map_token = #enter map token here, see function details,
+                         tail_colour = c("grey"), tail_size = 0.8,
+                         trace_show = T, trace_colour = c("grey"),
+                         equidistant = F, ext = bbox) %>% 
+  add_labels(x = "Longitude", y = "Latitude") %>% 
+  add_northarrow() %>% 
+  add_scalebar() %>% 
+  add_timestamps(type = "label") %>% 
+  add_progress() 
+
+
+#frames[[5]] # preview one of the frames, e.g. the 100th frame
+
+#export gif as file
+animate_frames(frames, out_file = "~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/PhD_Chapter_1/Figures/bison_2_movevis.gif", overwrite = T)
+```
+
+
+# Bison-elk interaction example
+
+```{r}
+#filter data to bison and elk of interest
+be <- data %>% 
+  filter(id_yr_seas %in% c("BI122_2018_winter", "BI372_2018_winter",
+                           "EL1706_2018_winter", "EL1518_2018_winter"))
+
+
+#filter data to dates of interaction
+be <- be %>% 
+  filter(date < as.POSIXct("2018-04-16 23:00:00", format = "%Y-%m-%d %H:%M:%S") &
+           date >= as.POSIXct("2018-04-08 23:00:00", format = "%Y-%m-%d %H:%M:%S"))
+
+#project data
+be <- st_transform(be, crs = CRS("+proj=longlat +ellps=WGS84"))
+
+#create bounding box around data (extend by 500 m)
+bbox <- st_bbox(c(xmin = -110.77, xmax = -110.34, ymax = 45.08, ymin = 44.89), crs = CRS("+proj=longlat +ellps=WGS84"))
+
+bbox <- extent(bbox)
+
+#separate geometry to x y columns
+be <- be %>% 
+   mutate(x = unlist(purrr::map(be$geometry,1)),
+           y = unlist(purrr::map(be$geometry,2)))
+
+be$geometry <- NULL
+
+#order by id and timestamp
+be <- be %>% 
+  group_by(id_yr_seas) %>% 
+  arrange(date, .by_group = T) %>% 
+  dplyr::select(c("id_yr_seas", "x", "y", "date")) %>% 
+  ungroup()
+
+#rename ids
+be <- be %>% 
+   mutate(id_yr_seas = case_when(
+     id_yr_seas == "BI122_2018_winter" ~ "Bison.122", 
+     id_yr_seas == "BI372_2018_winter" ~ "Bison.372",
+     id_yr_seas == "EL1706_2018_winter" ~ "Elk.1706", 
+     id_yr_seas == "EL1518_2018_winter" ~ "Elk.1528"
+   ))
+
+#transform data to move class object
+be_m <- df2move(be, proj = CRS("+proj=longlat +ellps=WGS84"), x = "x", y = "y",
+                   time = "date", track_id = "id_yr_seas")
+
+
+
+#align data to a uniform time scale
+u_be <- align_move(be_m, res = 0.5, unit = "hours")
+
+# create spatial frames with a OpenStreetMap watercolour map
+frames <- frames_spatial(u_be, path_colours = c("goldenrod1", "#EC7600", "cornflowerblue", "royalblue4"), path_alpha = 0.7, path_legend_title = "",
+                         map_service = "mapbox", map_type = "satellite",
+                         map_token = #enter map token here, see function details,
+                         tail_colour = c("grey"), tail_size = 0.8,
+                         trace_show = T, trace_colour = c("grey"),
+                         equidistant = F, ext = bbox) %>% 
+  add_labels(x = "Longitude", y = "Latitude") %>% 
+  add_northarrow() %>% 
+  add_scalebar() %>% 
+  add_timestamps(type = "label") %>% 
+  add_progress() 
+
+
+frames[[5]] # preview one of the frames, e.g. the 100th frame
+
+#export gif as file
+animate_frames(frames, out_file = "~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/PhD_Chapter_1/Figures/bison_elk_movevis.gif", overwrite = T)
+```
+

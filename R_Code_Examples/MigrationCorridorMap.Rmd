@@ -1,0 +1,424 @@
+---
+title: "Migration corridor map"
+author: "Molly Caldwell"
+date: "2026-05-05"
+output: html_document
+---
+
+```{r}
+library(tidyverse)
+library(data.table)
+library(terra)
+library(sf)
+library(mapview)
+library(ggspatial)
+library(raster)
+library(ggnewscale)
+library(tidyterra)
+library(png)
+library(grid)
+```
+
+```{r}
+setwd("~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/PhD_Chapter_2/")
+```
+
+This code maps migration corridors of Yellowstone ungulates. Final figure also includes net-squared distance figures of each species' spring migrations.
+
+```{r}
+# load gps data (all species 2017-2024)
+gps_data <- readRDS("~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/GPS_Data/clean/YNPungulate_cleanGPS_2017to2024.rds")
+
+
+
+# gps_data <- gps_data %>% 
+#   filter(yday(date) %in% 92:167)
+
+
+# set as sf
+gps_data <- gps_data %>% 
+  st_as_sf(., crs = 5070)
+
+# project to wgs 84
+gps_data <- st_transform(gps_data, crs = 4326)
+
+# add x, y coordinate columns
+gps_data <- gps_data %>% 
+  mutate(x = st_coordinates(.)[,1],
+         y = st_coordinates(.)[,2])
+
+gps_data <- gps_data %>% 
+  mutate(id_yr = paste(cid, year(date), sep = "_"))
+
+  
+t <- gps_data %>%  
+  filter(cid %in% c("BI122", "BI372", "EL1519", "EL1623"))
+
+gps_lines_all <- Points2Lines(t,
+                         date_name="date",
+                         id_name="cid",
+                         byid=TRUE,
+                         no_cores=10)
+
+
+```
+
+```{r}
+# load grazing areas
+graze <- readRDS("./Code_Output/grazing_polygons.rds")
+
+# load NR corridor
+nr_corrid <- readRDS("./Code_Output/NR_hull_outline_bison.rds")
+```
+
+
+# Line buffers - gps paths
+
+```{r}
+source("./R_Code/Points_to_Lines.R")
+
+gps_data <- st_as_sf(gps_data)
+
+```
+
+```{r}
+
+gps_lines_all <- Points2Lines(t,
+                         date_name="date",
+                         id_name="cid",
+                         byid=TRUE,
+                         no_cores=10)
+
+gps_lines_all <- gps_lines_all %>% 
+  mutate(species = substr(cid, 1, 2))
+```
+
+# Map 
+
+
+```{r}
+#create map extent
+#define study area polygon that's around gps lines
+mextent <- gps_lines_all %>% 
+  st_as_sf() %>% 
+  extent() %>% 
+  extend(rep(0.1, 4)) %>%  # add  buffer
+  extent() %>% 
+  st_bbox() %>% 
+  st_as_sfc() %>% 
+  st_sf(data.frame(id="studyarea")) #add a dataframe, so you can write it to file 
+
+st_crs(mextent) <- st_crs(gps_lines_all)   # set the projection
+```
+
+```{r}
+#raster data (DEM- elevation, hillshade)
+elev <- rast("~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/GIS_Data/Elevation_meters_30m_gye.tif") 
+hill_shade <- rast("~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/GIS_Data/Hillshade_unitless_30m_gye.tif")
+```
+
+```{r}
+#crop rasters to extent
+elev <- elev %>% crop(vect(mextent))
+hill_shade <- hill_shade %>% crop(vect(mextent))
+
+# change to bigger resolution
+elev <- disagg(elev, fact = 10)
+hill_shade <- disagg(hill_shade, fact = 10)
+
+```
+
+```{r}
+#ynp boundary
+ynp_bound <- st_read("~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/GIS_Data/YNP_boundary/yell_boundary.shp")
+ynp_bound <- ynp_bound %>% st_transform(st_crs(elev))
+```
+
+```{r}
+#get species in right order for plotting
+gps_lines_all <- gps_lines_all %>% 
+  mutate(species = case_when(
+    species == "BH" ~ "Bighorn sh.",
+    species == "BI" ~ "Bison",
+    species == "EL" ~ "Elk",
+    species == "MD" ~ "Mule deer",
+    species == "PR" ~ "Pronghorn"
+  )) %>% 
+  mutate(species = factor(species, levels = c("Elk", "Bison", "Pronghorn", "Mule deer", 
+                                               "Bighorn sh."))) %>% 
+  arrange(species)
+
+#set species colors for plot
+cols <- c("Bighorn sh." = "#CCBB44", "Bison" = "#EE6677", "Elk" ="#332288", 
+          "Mule deer" = "#44AA99", "Pronghorn" = "#882255")
+
+
+
+```
+
+
+
+## Map of summer buffers
+
+```{r}
+map <- ggplot() +
+  geom_spatraster(data = elev, aes(fill = Elevation_meters_30m_gye), show.legend = FALSE, alpha = 0.2) +
+  scale_fill_gradient(low = "#F5F1F0", high = "#624841") +
+  new_scale("fill") +
+  geom_spatraster(data = hill_shade, aes(fill = Hillshade_unitless_30m_gye), show.legend = FALSE, alpha = 0.3) +
+  scale_fill_gradient(low = "#F5F1F0", high = "#624841") + # Color gradient for hillshade
+  geom_segment(aes(x = -111.05, xend = -109, y = 45.0, yend = 45.0),
+             color = "#6A6868", linewidth = 1, linetype = "dashed") +
+geom_segment(aes(x = -111.05, xend = -111.05, y = 44.2, yend = 45.0),
+             color = "#6A6868", linewidth = 1, linetype = "dashed") +
+ geom_segment(aes(x = -111.05, xend = -109, y = 45.0, yend = 45.0),
+             color = "#C5C4C4", linewidth = 1.5, alpha = 0.5) +
+geom_segment(aes(x = -111.05, xend = -111.05, y = 44.2, yend = 45.0),
+             color = "#C5C4C4", linewidth = 1.5, alpha = 0.5) +
+  geom_sf(data = ynp_bound, color = "#856158", fill = "transparent", lwd = 1.5, alpha = 0.1) + # Add YNP boundary polygon
+  # geom_sf(data = nr_corrid, color = "#4A594C", fill = "#8DA090", linewidth = 2, alpha = 0.4) +
+  new_scale("fill") + # Change color scheme for next geoms
+  geom_sf(data = gps_lines_all, aes(color = cid, fill = cid), alpha = 0.7,
+          lwd = 1.25) + # Add movement buffers
+  
+  annotate(geom = "text", x = -110.86, y = 44.3,
+         label = "Yellowstone\nNational Park",
+         color = "#856158", size = 4.5, fontface = "bold") +
+   # annotate(geom = "text", x = -110.51, y = 45.28,
+   #       label = "Northern range\ncorridor",
+   #       color = "#4A594C", size = 4.5, fontface = "bold") +
+   annotate(geom = "text", x = -109.7, y = 45.03,
+         label = "MONTANA",
+         color = "#6A6868", size = 4, fontface = "bold") +
+   annotate(geom = "text", x = -109.7, y = 44.98,
+         label = "WYOMING",
+         color = "#6A6868", size = 4, fontface = "bold",
+         hjust = 0.5, vjust = 0.5) +
+  # annotation_custom(img_grob,
+  #                   xmin = -110.15, xmax = -109.59,  
+  #                   ymin = 45.09,   ymax = 45.35)  +  
+  scale_fill_manual(breaks = c("Bighorn sh.", "Bison", "Elk", "Mule deer", 
+                               "Pronghorn"), values = cols) +
+  scale_color_manual(breaks = c("Bighorn sh.", "Bison", "Elk", "Mule deer", 
+                               "Pronghorn"), values = cols) +
+  guides(
+  fill = guide_legend(nrow = 1, override.aes = list(alpha = 1)),
+  color = guide_legend(nrow = 1, override.aes = list(alpha = 1))
+) +
+  theme_minimal(base_size = 12) +
+  annotation_scale(bar_cols = c("black", "white"),
+                   height = unit(2, units = "mm"), style = "ticks", location = "tr") +
+  labs(x = "Longitude", y = "Latitude") +
+   theme(text = element_text(size = 12)) +
+  theme(axis.text = element_text(color = "black")) + # Make text black
+  theme(axis.ticks.x = element_line(size = 0.5, colour = "black"),
+        axis.ticks.y = element_line(size = 0.5, colour = "black"),
+        axis.ticks.length = unit(1, "mm")) + # Add ticks
+  theme(legend.position = "bottom",
+        legend.title = element_blank(),
+        legend.text = element_text(size = 8)) +
+  theme(axis.text.y = element_text(angle = 90, vjust = 0.5, hjust= 0.5, size = 8),
+        axis.text.x = element_text(size = 8),
+        legend.text = element_text(size = 12)) +
+  scale_y_continuous(breaks = c(44.3, 44.8, 45.3)) +
+  scale_x_continuous(breaks = c(-111, -110, -109)) +
+ coord_sf(xlim = c(-111.2, -109.6), ylim = c(44.3, 45.39), 
+         crs = st_crs(4326)) 
+
+ggsave(plot = map, filename = "~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/Dissertation/Figures/4ind_map_annual.tiff",
+       width = 6, height = 7, unit = "in")
+
+```
+
+
+
+```{r}
+map <- ggplot() +
+  # geom_spatraster(data = elev, aes(fill = Elevation_meters_30m_gye), show.legend = FALSE, alpha = 0.2) +
+  # scale_fill_gradient(low = "#F5F1F0", high = "#624841") +
+  # new_scale("fill") +
+  # geom_spatraster(data = hill_shade, aes(fill = Hillshade_unitless_30m_gye), show.legend = FALSE, alpha = 0.3) +
+  scale_fill_gradient(low = "#F5F1F0", high = "#624841") + # Color gradient for hillshade
+  geom_segment(aes(x = -111.05, xend = -109, y = 45.0, yend = 45.0),
+             color = "#6A6868", linewidth = 1, linetype = "dashed") +
+geom_segment(aes(x = -111.05, xend = -111.05, y = 44.2, yend = 45.0),
+             color = "#6A6868", linewidth = 1, linetype = "dashed") +
+ geom_segment(aes(x = -111.05, xend = -109, y = 45.0, yend = 45.0),
+             color = "#C5C4C4", linewidth = 1.5, alpha = 0.5) +
+geom_segment(aes(x = -111.05, xend = -111.05, y = 44.2, yend = 45.0),
+             color = "#C5C4C4", linewidth = 1.5, alpha = 0.5) +
+  geom_sf(data = ynp_bound, color = "#856158", fill = "transparent", lwd = 1.5, alpha = 0.1) + # Add YNP boundary polygon
+  # geom_sf(data = nr_corrid, color = "#4A594C", fill = "#8DA090", linewidth = 2, alpha = 0.4) +
+  new_scale("fill") + # Change color scheme for next geoms
+  geom_sf(data = diet_sf, aes(color = Species, fill = Species), alpha = 0.6,
+          lwd = 1) + # Add movement buffers
+  
+  annotate(geom = "text", x = -110.86, y = 44.3,
+         label = "Yellowstone\nNational Park",
+         color = "#856158", size = 4.5, fontface = "bold") +
+   # annotate(geom = "text", x = -110.51, y = 45.28,
+   #       label = "Northern range\ncorridor",
+   #       color = "#4A594C", size = 4.5, fontface = "bold") +
+   annotate(geom = "text", x = -109.7, y = 45.03,
+         label = "MONTANA",
+         color = "#6A6868", size = 4, fontface = "bold") +
+   annotate(geom = "text", x = -109.7, y = 44.98,
+         label = "WYOMING",
+         color = "#6A6868", size = 4, fontface = "bold",
+         hjust = 0.5, vjust = 0.5) +
+  # annotation_custom(img_grob,
+  #                   xmin = -110.15, xmax = -109.59,  
+  #                   ymin = 45.09,   ymax = 45.35)  +  
+  scale_fill_manual(breaks = c("Bighorn sh.", "Bison", "Elk", "Mule deer", 
+                               "Pronghorn"), values = cols) +
+  scale_color_manual(breaks = c("Bighorn sh.", "Bison", "Elk", "Mule deer", 
+                               "Pronghorn"), values = cols) +
+  guides(
+  fill = guide_legend(nrow = 1, override.aes = list(alpha = 1)),
+  color = guide_legend(nrow = 1, override.aes = list(alpha = 1))
+) +
+  theme_minimal(base_size = 12) +
+  annotation_scale(bar_cols = c("black", "white"),
+                   height = unit(2, units = "mm"), style = "ticks", location = "tr") +
+  labs(x = "Longitude", y = "Latitude") +
+   theme(text = element_text(size = 12)) +
+  theme(axis.text = element_text(color = "black")) + # Make text black
+  theme(axis.ticks.x = element_line(size = 0.5, colour = "black"),
+        axis.ticks.y = element_line(size = 0.5, colour = "black"),
+        axis.ticks.length = unit(1, "mm")) + # Add ticks
+  theme(legend.position = "bottom",
+        legend.title = element_blank(),
+        legend.text = element_text(size = 8)) +
+  theme(axis.text.y = element_text(angle = 90, vjust = 0.5, hjust= 0.5, size = 8),
+        axis.text.x = element_text(size = 8),
+        legend.text = element_text(size = 12)) +
+  scale_y_continuous(breaks = c(44.3, 44.8, 45.3)) +
+  scale_x_continuous(breaks = c(-111, -110, -109)) +
+ coord_sf(xlim = c(-111.2, -109.6), ylim = c(44.65, 45.3), 
+         crs = st_crs(4326)) 
+
+ggsave(plot = map, filename = "~/OneDrive - University of Wyoming/Documents/UWyo/PhD project/Dissertation/Figures/diet_map.tiff",
+       width = 6, height = 5, unit = "in")
+
+```
+
+
+# NSDs
+
+```{r}
+library(amt)
+```
+
+
+```{r}
+# load gps data (all species 2017-2024)
+gps_data <- readRDS("C:/Users/mcaldwe2/OneDrive - University of Wyoming/Documents/UWyo/PhD project/GPS_Data/clean/YNPungulate_cleanGPS_2017to2024.rds")
+
+
+# filter April 1 - July 15
+
+gps_data <- gps_data %>% 
+  filter(yday(date) %in% 67:197)
+
+
+# set as sf
+gps_data <- gps_data %>% 
+  st_as_sf(., crs = 5070)
+
+
+# add x, y coordinate columns
+gps_data <- gps_data %>% 
+  mutate(x = st_coordinates(.)[,1],
+         y = st_coordinates(.)[,2])
+
+# convert to data frame
+gps_data <- gps_data %>% 
+  st_drop_geometry() %>% 
+  as.data.frame()
+
+# add id-yr
+gps_data <- gps_data %>% 
+  mutate(id_yr = paste(cid, year(date), sep = "_")) %>% 
+  arrange(id_yr, date)
+
+
+gps_data <- split(gps_data, gps_data$id_yr)
+
+# make amt track
+gps_track <- map(gps_data, ~ make_track(.x, x, y, date, id = id_yr, crs = 5070))
+```
+
+```{r}
+gps_track <- map(gps_track, ~ add_nsd(.x), .progress = T)
+```
+
+```{r}
+gps_track <- bind_rows(gps_track)
+
+# add species
+gps_track <- gps_track %>% 
+  mutate(species = substr(id, 1, 2))
+  
+  #get species in right order for plotting
+gps_track <- gps_track %>% 
+  mutate(species = case_when(
+    species == "BH" ~ "Bighorn sh.",
+    species == "BI" ~ "Bison",
+    species == "EL" ~ "Elk",
+    species == "MD" ~ "Mule deer",
+    species == "PR" ~ "Pronghorn"
+  )) %>% 
+  mutate(species = factor(species, levels = c("Bison", "Pronghorn", "Elk","Bighorn sh.", 
+                                              "Mule deer"
+                                               ))) %>% 
+  arrange(species) 
+
+gps_track <- gps_track %>% 
+  mutate(t_ = as.Date(t_)) %>% 
+  mutate(jul_day = yday(t_))
+
+nsd_mean <- gps_track %>% 
+  group_by(species, jul_day) %>% 
+  summarize(mean_nsd = mean(nsd_))
+```
+
+```{r}
+nsd_plot <- ggplot() +
+  geom_line(data = gps_track,
+            aes(x = jul_day, y = sqrt(nsd_)/1000, group = id, 
+                color = species), alpha = 0.1) +
+  geom_line(data = nsd_mean,
+            aes(x = jul_day, y = sqrt(mean_nsd)/1000, color = species),
+            linewidth = 2) +
+  scale_color_manual(breaks = c("Bighorn sh.", "Bison", "Elk", "Mule deer", 
+                               "Pronghorn"), values = cols) +
+  facet_grid(rows = vars(species)) +
+  labs(x = "Month", y = "Migration distance (km)") +
+  scale_x_continuous(
+    breaks = c(32, 61, 92, 122, 153, 183), 
+    labels = c("Feb", "Mar", "Apr", "May", "Jun", "Jul")
+  ) +
+  scale_y_continuous(breaks = c(0, 45, 90)) +
+  theme_classic() +
+  theme(text = element_text(size = 12),
+         legend.position = "none",
+        strip.background = element_blank(),
+        strip.text = element_blank())
+```
+
+
+```{r}
+library(patchwork)
+
+map_fig <- map + nsd_plot + plot_layout(widths = c(1, 0.5)) +
+  plot_annotation(tag_levels = "A")
+
+ggsave(plot = map_fig, filename = "./Figures/Map_Figure.tiff",
+       width = 10, height = 7, unit = "in")
+```
+
+
+
+
+
+
